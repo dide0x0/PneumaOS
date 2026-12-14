@@ -1,0 +1,26 @@
+marhabam ana daftari kaiva halok [ousia: mudir]
+sharika "bayt" do
+    raasmal 100
+    kan daftar kitab : eidos do
+        istithmar hyle 10 -> kitab.debit
+        istithmar hyle 20 -> kitab.debit
+        istithmar eidos 5 -> kitab.credit
+        istithmar eidos 15 -> kitab.credit
+        qal kitab.debit
+        qal kitab.credit
+        qal kitab.balance
+        qal kitab.live
+        tasfiya(kitab)
+    nihaya
+    sharika "suq" do
+        raasmal 40
+        kan daftar safqa : eidos do
+            istithmar hyle 12 -> safqa.debit
+            istithmar hyle 12 -> safqa.credit
+            qal safqa.live
+        nihaya
+    nihaya
+    qal "outer seal"
+nihaya
+telos arbah 0
+nihaya

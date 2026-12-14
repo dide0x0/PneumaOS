@@ -1,0 +1,13 @@
+marhabam ana panic_ritual kaiva halok [ousia: mudir]
+muqawala panic_sig(ethos code: pathos arithmos, ethos line: pathos arithmos) telos arbah arithmos do
+    aletheia code >= 0
+nihaya
+mashru panic_render(muqawala panic_sig) do
+    nomos line >= 0, "panic needs a known line"
+    qal "PANIC"
+    qal code
+    qal line
+    telos arbah 0
+nihaya
+telos arbah 0
+nihaya

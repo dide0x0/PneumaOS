@@ -1,0 +1,47 @@
+marhabam ana oikonomia_ritual kaiva halok [ousia: mudir]
+kan sched_ticks pathos int = 0
+kan sched_pid pathos int = 0
+kan sched_budget pathos int = 0
+kan sched_spent pathos int = 0
+kan sched_active pathos int = 0
+kan sched_reaped pathos int = 0
+
+muqawala sched_spawn_sig(ethos pid: pathos int, ethos budget: pathos int) telos arbah int do
+    aletheia pid > 0
+    aletheia budget > 0
+nihaya
+
+mashru sched_spawn(muqawala sched_spawn_sig) do
+    sched_pid ~= pid
+    sched_budget ~= budget
+    sched_spent ~= 0
+    sched_active ~= 1
+    qal "sched spawn"
+    qal pid
+    qal budget
+    telos arbah 1
+nihaya
+
+mashru sched_tick() do
+    nomos sched_ticks >= 0, "ticks never run backwards"
+    iza_kan sched_active == 0 do
+        telos arbah 0
+    nihaya
+    sched_ticks ~= sched_ticks + 1
+    sched_spent ~= sched_spent + 1
+    qal "sched tick"
+    qal sched_pid
+    qal sched_ticks
+    qal sched_spent
+    iza_kan sched_spent >= sched_budget do
+        sched_active ~= 0
+        sched_reaped ~= sched_reaped + 1
+        qal "sched reap"
+        qal sched_pid
+        iflas
+    nihaya
+    telos arbah sched_spent
+nihaya
+
+telos arbah 0
+nihaya

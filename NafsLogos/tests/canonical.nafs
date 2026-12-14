@@ -1,0 +1,25 @@
+marhabam ana ali kaiva halok [ousia: mudir]
+sir ego kairos=ananke
+sharika "tijara" do
+    raasmal 256
+    kan daftar d : eidos do
+        istithmar hyle 32 -> d.debit
+        kan x pathos int = 7
+    nihaya
+    muqawala siyasa(ethos x: pathos int) telos arbah int do
+        aletheia logos(x > 0)
+    nihaya
+    mashru hisab(muqawala siyasa) do
+        raasmal 64
+        sir superego
+        ma_dama d.debit > 0 kairos=4 do
+            istithmar hyle 8 -> d.credit
+        nihaya
+        iza_kan d.debit == d.credit :
+            telos arbah d.debit + x
+        ilda_kan :
+            khatar khasara -> sir id; tasfiya(d); iflas
+    nihaya
+    telos arbah hisab(x=7)
+nihaya
+nihaya

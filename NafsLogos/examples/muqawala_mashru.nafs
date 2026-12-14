@@ -1,0 +1,19 @@
+marhabam ana qadi kaiva halok [ousia: mudir]
+muqawala adl(ethos n: pathos int, ethos floor: ananke int) telos arbah int do
+    aletheia n > floor
+nihaya
+mashru nasib(muqawala adl) do
+    raasmal 128
+    kan total pathos int = n
+    kan step pathos int = 0
+    ma_dama total > floor kairos=4 do
+        total ~= total - 1
+        step ~= step + 1
+    nihaya
+    qal step
+    telos arbah total + floor
+nihaya
+qal nasib(n=9, floor=4)
+qal nasib(n=12, floor=7)
+telos arbah 0
+nihaya

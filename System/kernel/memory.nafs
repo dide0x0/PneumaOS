@@ -1,0 +1,39 @@
+marhabam ana khazina_ritual kaiva halok [ousia: mudir]
+kan mem_debit pathos int = 0
+kan mem_credit pathos int = 0
+kan mem_live pathos int = 0
+kan mem_calls pathos int = 0
+muqawala alloc_sig(ethos pid: pathos int, ethos pages: pathos int) telos arbah int do
+    aletheia pages > 0
+nihaya
+mashru khazina_alloc(muqawala alloc_sig) do
+    iza_kan mem_live + pages > 4096 do
+        iflas
+    nihaya
+    mem_debit ~= mem_debit + pages
+    mem_live ~= mem_live + pages
+    mem_calls ~= mem_calls + 1
+    qal "khazina alloc"
+    qal pid
+    qal pages
+    qal mem_live
+    aletheia mem_debit - mem_credit == mem_live
+    telos arbah mem_live
+nihaya
+muqawala free_sig(ethos pages: pathos int) telos arbah int do
+    aletheia pages > 0
+nihaya
+mashru khazina_free(muqawala free_sig) do
+    iza_kan pages > mem_live do
+        iflas
+    nihaya
+    mem_credit ~= mem_credit + pages
+    mem_live ~= mem_live - pages
+    qal "khazina free"
+    qal pages
+    qal mem_live
+    aletheia mem_debit - mem_credit == mem_live
+    telos arbah mem_live
+nihaya
+telos arbah 0
+nihaya
