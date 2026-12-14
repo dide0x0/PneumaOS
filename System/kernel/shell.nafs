@@ -1,0 +1,15 @@
+marhabam ana agora_shell kaiva halok [ousia: mudir]
+mashru agora_banner() do
+    qal "agora shell"
+    qal "type help"
+    telos arbah 0
+nihaya
+mashru agora_help() do
+    qal "help"
+    qal "write <name> <body>"
+    qal "cat <name>"
+    qal "exit"
+    telos arbah 0
+nihaya
+telos arbah 0
+nihaya

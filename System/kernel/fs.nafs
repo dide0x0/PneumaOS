@@ -1,0 +1,71 @@
+marhabam ana daftar_fs_ritual kaiva halok [ousia: mudir]
+kan fs_count pathos int = 0
+kan fs_a_name pathos str = ""
+kan fs_a_body pathos str = ""
+kan fs_b_name pathos str = ""
+kan fs_b_body pathos str = ""
+
+muqawala fs_write_sig(ethos name: pathos str, ethos body: pathos str) telos arbah int do
+    aletheia name != ""
+nihaya
+
+mashru fs_write(muqawala fs_write_sig) do
+    iza_kan fs_a_name == "" do
+        fs_a_name ~= name
+        fs_a_body ~= body
+        fs_count ~= fs_count + 1
+        qal "fs write"
+        qal name
+        telos arbah 1
+    nihaya
+    iza_kan fs_a_name == name do
+        fs_a_body ~= body
+        qal "fs update"
+        qal name
+        telos arbah 2
+    nihaya
+    iza_kan fs_b_name == "" do
+        fs_b_name ~= name
+        fs_b_body ~= body
+        fs_count ~= fs_count + 1
+        qal "fs write"
+        qal name
+        telos arbah 1
+    nihaya
+    iza_kan fs_b_name == name do
+        fs_b_body ~= body
+        qal "fs update"
+        qal name
+        telos arbah 2
+    nihaya
+    qal "fs full"
+    iflas
+nihaya
+
+muqawala fs_read_sig(ethos name: pathos str) telos arbah str do
+    aletheia name != ""
+nihaya
+
+mashru fs_read(muqawala fs_read_sig) do
+    nomos name != "", "fs read needs a name"
+    syllogismos do
+        kategoria fs_a_name == name do
+            qal "fs read"
+            qal name
+            telos arbah fs_a_body
+        nihaya
+        kategoria fs_b_name == name do
+            qal "fs read"
+            qal name
+            telos arbah fs_b_body
+        nihaya
+        heteron do
+            qal "fs miss"
+            qal name
+            telos arbah ""
+        nihaya
+    nihaya
+nihaya
+
+telos arbah 0
+nihaya
