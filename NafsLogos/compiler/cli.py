@@ -175,6 +175,7 @@ def cmd_emit_asm(args: argparse.Namespace) -> int:
 
 
 def _spec_examples(spec: str) -> dict[str, str]:
+    spec = spec.replace("\r\n", "\n")
     examples: dict[str, str] = {}
     pattern = re.compile(
         r"^### Example: ([^\n]+)\n(.*?)(?=^### Example: |\Z)",

@@ -12,7 +12,7 @@ NafsLogos treats a program as a bounded psychic economy. Three frames share one 
 
 | Frame | Arithmetic | Enforced rule |
 |---|---|---|
-| `id` | Modular word arithmetic | Values wrap at 32 bits |
+| `id` | Modular word arithmetic | Values wrap at 64 bits |
 | `ego` | Signed arithmetic | Ordinary evaluation |
 | `superego` | Exact arithmetic | Division must be exact; budgets must hold |
 
@@ -162,7 +162,7 @@ cd System\os
 .\run_qemu.ps1       # boots it in QEMU
 ```
 
-`run_qemu.ps1` needs `qemu-system-x86_64`. The generated C in `System\os\build\boot_c.c` comes from `python -m compiler build-c`; the assembly stub is `System\os\boot.asm`.
+`run_qemu.ps1` needs `qemu-system-x86_64`. The build writes the generated C for `System\os\boot.nafs` to `System\os\build\boot_c.c`; the assembly stub is `System\os\boot.asm`.
 
 ## Tests
 

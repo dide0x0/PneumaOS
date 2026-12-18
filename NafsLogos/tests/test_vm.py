@@ -18,7 +18,7 @@ CANONICAL = pathlib.Path(__file__).with_name("canonical.nafs")
 
 
 def expected_spec_outputs() -> dict[str, str]:
-    spec = SPEC.read_text(encoding="utf-8")
+    spec = SPEC.read_text(encoding="utf-8").replace("\r\n", "\n")
     sections = re.findall(r"^### Example: ([^\n]+)\n(.*?)(?=^### Example: |\Z)", spec, re.MULTILINE | re.DOTALL)
     outputs: dict[str, str] = {}
     for name, body in sections:

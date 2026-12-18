@@ -6,3 +6,4 @@ venv/
 script.txt
 .DS_Store
 Thumbs.db
+System/os/build/
