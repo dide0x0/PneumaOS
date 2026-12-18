@@ -154,7 +154,7 @@ Other modes:
 
 ## Freestanding build
 
-The boot path compiles the kernel to bare metal. It needs `python`, `nasm`, `gcc` and `ld` on `PATH`.
+The boot path compiles the kernel to bare metal. It needs `python`, `nasm`, `gcc` (with 32-bit code generation) and `ld` on `PATH`. All objects and the boot stub are linked as 32-bit ELF images.
 
 ```powershell
 cd System\os
@@ -183,4 +183,4 @@ Expected: 80 tests pass, `spec ok` with `examples 7`, then 21 tests pass.
 
 ## Status
 
-Language and kernel run on the bytecode VM and in the simulator. C and NASM output is generated and validated by the compiler tests, but this machine has no `gcc`, `nasm` or QEMU, so the freestanding image has not been built or booted here.
+Language and kernel run on the bytecode VM and in the simulator. The generated C backend matches the VM trace and exit status for every example, and the compiler tests validate both the C and NASM output. The freestanding image was not built or booted here because this machine has no `nasm` or QEMU on `PATH`.

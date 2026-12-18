@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from . import ast_nodes as ast
 from .sema import Analysis
@@ -85,6 +85,8 @@ typedef struct {
 
 typedef struct {
     NafsFrame frame;
+    NafsFrame frame_stack[64];
+    nafs_u64 frame_depth;
     nafs_u64 budget;
     nafs_u64 spent;
     int budget_set;
@@ -125,9 +127,13 @@ static void nafs_say_i64(nafs_i64 value) {
     char buffer[32];
     nafs_u64 magnitude;
     int index = 31;
+    int negative = 0;
     buffer[index] = 0;
-    if (value < 0) {
+    if (value < 0 && nafs_runtime.frame == NAFS_FRAME_ID) {
+        magnitude = (nafs_u64)value;
+    } else if (value < 0) {
         magnitude = (nafs_u64)(-(value + 1)) + 1;
+        negative = 1;
     } else {
         magnitude = (nafs_u64)value;
     }
@@ -139,7 +145,7 @@ static void nafs_say_i64(nafs_i64 value) {
             magnitude /= 10;
         }
     }
-    if (value < 0) {
+    if (negative != 0) {
         buffer[--index] = '-';
     }
     {
@@ -152,7 +158,24 @@ static void nafs_say_i64(nafs_i64 value) {
 }
 
 static void nafs_frame_switch(NafsFrameState *state, NafsFrame frame) {
+    if (state->frame_depth < 64) {
+        state->frame_stack[state->frame_depth] = state->frame;
+        state->frame_depth++;
+    }
     state->frame = frame;
+}
+
+static void nafs_frame_pop(NafsFrameState *state) {
+    if (state->frame_depth > 0) {
+        state->frame_depth--;
+        state->frame = state->frame_stack[state->frame_depth];
+    }
+}
+
+static void nafs_budget_reset(NafsFrameState *state) {
+    state->budget = 0;
+    state->spent = 0;
+    state->budget_set = 0;
 }
 
 static void nafs_budget_set(NafsFrameState *state, nafs_u64 amount) {
@@ -169,23 +192,33 @@ static int nafs_budget_check(NafsFrameState *state, nafs_u64 amount, NafsFault *
     return 1;
 }
 
-static int nafs_ledger_debit(NafsLedger *ledger, nafs_u64 amount, NafsFault *fault) {
-    if (!nafs_budget_check(&nafs_runtime, amount, fault)) {
+static int nafs_ledger_debit(NafsLedger *ledger, nafs_i64 amount, NafsFault *fault) {
+    if (amount < 0) {
+        nafs_fault_set(fault, NAFS_INQISAM, "negative istithmar", 0);
         return 0;
     }
-    ledger->debit += amount;
-    ledger->live += amount;
-    nafs_runtime.spent += amount;
+    if (!nafs_budget_check(&nafs_runtime, (nafs_u64)amount, fault)) {
+        return 0;
+    }
+    ledger->debit += (nafs_u64)amount;
+    ledger->live += (nafs_u64)amount;
+    nafs_runtime.spent += (nafs_u64)amount;
     return 1;
 }
 
-static void nafs_ledger_credit(NafsLedger *ledger, nafs_u64 amount, int settle) {
+static void nafs_ledger_credit(NafsLedger *ledger, nafs_i64 amount, int settle, NafsFault *fault) {
     if (settle != 0) {
-        ledger->credit = ledger->debit;
+        if (ledger->debit > ledger->credit) {
+            ledger->credit = ledger->debit;
+        }
         ledger->live = 0;
     } else {
-        ledger->credit += amount;
-        ledger->live = ledger->live > amount ? ledger->live - amount : 0;
+        if (amount < 0) {
+            nafs_fault_set(fault, NAFS_INQISAM, "negative tasfiya", 0);
+            return;
+        }
+        ledger->credit += (nafs_u64)amount;
+        ledger->live = ledger->live > (nafs_u64)amount ? ledger->live - (nafs_u64)amount : 0;
     }
 }
 
@@ -202,11 +235,9 @@ static int nafs_ledger_seal(NafsLedger *ledger, NafsFault *fault) {
 }
 
 static nafs_i64 nafs_add(nafs_i64 left, nafs_i64 right, NafsFault *fault) {
+    (void)fault;
     if (nafs_runtime.frame == NAFS_FRAME_ID) {
         return (nafs_i64)((nafs_u64)left + (nafs_u64)right);
-    }
-    if (nafs_runtime.frame == NAFS_FRAME_SUPEREGO) {
-        return left + right;
     }
     return left + right;
 }
@@ -217,7 +248,7 @@ static nafs_i64 nafs_sub(nafs_i64 left, nafs_i64 right, NafsFault *fault) {
     }
     if (nafs_runtime.frame == NAFS_FRAME_SUPEREGO) {
         nafs_i64 result = left - right;
-        if (result < 0 && nafs_runtime.budget_set != 0 && (nafs_u64)(-result) > nafs_runtime.budget) {
+        if (result < 0 && nafs_runtime.budget_set != 0 && (nafs_u64)(-(result + 1)) + 1 > nafs_runtime.budget) {
             nafs_fault_set(fault, NAFS_IFLAS, "negative settlement exceeds raasmal", 0);
         }
         return result;
@@ -240,15 +271,22 @@ static nafs_i64 nafs_mul(nafs_i64 left, nafs_i64 right, NafsFault *fault) {
 }
 
 static nafs_i64 nafs_div(nafs_i64 left, nafs_i64 right, NafsFault *fault) {
-    if (right == 0) {
-        nafs_fault_set(fault, NAFS_INQISAM, "division by zero", 0);
-        return 0;
-    }
     if (nafs_runtime.frame == NAFS_FRAME_ID) {
+        if ((nafs_u64)right == 0) {
+            nafs_fault_set(fault, NAFS_INQISAM, "raw division by zero", 0);
+            return 0;
+        }
         return (nafs_i64)((nafs_u64)left / (nafs_u64)right);
     }
-    if (nafs_runtime.frame == NAFS_FRAME_SUPEREGO && left % right != 0) {
-        nafs_fault_set(fault, NAFS_INQISAM, "inexact ratio split", 0);
+    if (nafs_runtime.frame == NAFS_FRAME_SUPEREGO) {
+        if (right == 0 || left % right != 0) {
+            nafs_fault_set(fault, NAFS_INQISAM, "inexact superego ratio split", 0);
+            return 0;
+        }
+        return left / right;
+    }
+    if (right == 0) {
+        nafs_fault_set(fault, NAFS_INQISAM, "signed division by zero", 0);
         return 0;
     }
     return left / right;
@@ -267,6 +305,9 @@ static nafs_i64 nafs_gt(nafs_i64 left, nafs_i64 right, NafsFault *fault) {
 
 static nafs_i64 nafs_guard_gt(nafs_i64 left, nafs_i64 right, NafsFault *fault) {
     (void)fault;
+    if (nafs_runtime.frame == NAFS_FRAME_ID) {
+        return (nafs_u64)left > (nafs_u64)right;
+    }
     return left > right;
 }
 
@@ -279,11 +320,19 @@ static nafs_i64 nafs_lt(nafs_i64 left, nafs_i64 right, NafsFault *fault) {
 }
 
 static nafs_i64 nafs_le(nafs_i64 left, nafs_i64 right, NafsFault *fault) {
-    return !nafs_gt(left, right, fault);
+    (void)fault;
+    if (nafs_runtime.frame == NAFS_FRAME_ID) {
+        return (nafs_u64)left <= (nafs_u64)right;
+    }
+    return left <= right;
 }
 
 static nafs_i64 nafs_ge(nafs_i64 left, nafs_i64 right, NafsFault *fault) {
-    return !nafs_lt(left, right, fault);
+    (void)fault;
+    if (nafs_runtime.frame == NAFS_FRAME_ID) {
+        return (nafs_u64)left >= (nafs_u64)right;
+    }
+    return left >= right;
 }
 
 static nafs_i64 nafs_eq(nafs_i64 left, nafs_i64 right, NafsFault *fault) {
@@ -306,7 +355,7 @@ static nafs_i64 nafs_neg(nafs_i64 value, NafsFault *fault) {
 
 static nafs_i64 nafs_khaos(nafs_i64 value, NafsFault *fault) {
     if (nafs_runtime.frame != NAFS_FRAME_ID) {
-        nafs_fault_set(fault, NAFS_INQISAM, "khaos outside id", 0);
+        nafs_fault_set(fault, NAFS_INQISAM, "khaos dereference outside id", 0);
         return 0;
     }
     return value;
@@ -314,6 +363,20 @@ static nafs_i64 nafs_khaos(nafs_i64 value, NafsFault *fault) {
 
 static int nafs_check(NafsFault *fault) {
     return fault->code == NAFS_OK;
+}
+
+static void nafs_khatar_caught(NafsFault *fault) {
+    nafs_text("khatar ");
+    if (fault->code == NAFS_INQISAM) {
+        nafs_text("inqisam");
+    } else if (fault->code == NAFS_KHASARA) {
+        nafs_text("khasara");
+    } else if (fault->code == NAFS_IFLAS) {
+        nafs_text("iflas");
+    } else if (fault->code == NAFS_APORIA) {
+        nafs_text("aporia");
+    }
+    nafs_text(" caught\n");
 }
 
 static void nafs_fault_emit(NafsFault *fault) {
@@ -365,10 +428,17 @@ class CGenerator:
         self.function_signatures: dict[str, FunctionSignature] = {}
         self.fault_expr = "&fault"
         self.done_label = "nafs_done"
+        self.fault_label = "nafs_fault"
+        self.resume_label = "nafs_resume_dispatch"
         self.in_function = False
         self.handlers: list[HandlerCode] = []
         self.handler_counter = 0
         self.frame_counter = 0
+        self.block_counter = 0
+        self.cont_counter = 0
+        self.cont_labels: list[int] = []
+        self.active_rid = 0
+        self.used_rid = False
         self.ledger_stack: list[list[str]] = [[]]
         self.entry_result = "nafs_result"
 
@@ -385,6 +455,7 @@ class CGenerator:
         ledger_index = 0
         handler_index = 0
         fn_ids: set[int] = set()
+
         def _collect_fn(node):
             if isinstance(node, (ast.Mashru, ast.Muqawala)):
                 for n in ast.walk(node):
@@ -399,6 +470,7 @@ class CGenerator:
                                 _collect_fn(item)
                     elif isinstance(v, ast.Node):
                         _collect_fn(v)
+
         _collect_fn(self.analysis.program.entry)
         for node in ast.walk(self.analysis.program):
             if isinstance(node, ast.StateBind):
@@ -451,6 +523,25 @@ class CGenerator:
     def _emit(self, text: str) -> None:
         self.parts.append(text)
 
+    def _new_block(self) -> int:
+        self.block_counter += 1
+        return self.block_counter
+
+    def _new_cont(self) -> int:
+        self.cont_counter += 1
+        return self.cont_counter
+
+    def _check(self, space: str) -> str:
+        self.used_rid = True
+        return (
+            f"{space}if (!nafs_check({self.fault_expr})) "
+            f"{{ nafs_resume = {self.active_rid}; goto {self.fault_label}; }}"
+        )
+
+    def _fault_goto(self, space: str) -> str:
+        self.used_rid = True
+        return f"{space}    nafs_resume = {self.active_rid}; goto {self.fault_label};"
+
     def _function(self, name: str) -> None:
         function = self.analysis.functions[name]
         signature = self.function_signatures[name]
@@ -459,15 +550,23 @@ class CGenerator:
         lines.append(f"static nafs_i64 nafs_fn_{_ident(name)}({args}) {{")
         lines.append("    NafsFrameState nafs_saved = nafs_runtime;")
         lines.append("    nafs_i64 nafs_ret = 0;")
-        lines.append(f"    int nafs_handled = 0;")
-        lines.append("    (void)nafs_handled;")
+        lines.append("    int nafs_resume = 0;")
+        lines.append("    int nafs_resume_stack[64];")
+        lines.append("    int nafs_resume_depth = 0;")
+        lines.append("    (void)nafs_resume;")
+        lines.append("    (void)nafs_resume_stack;")
+        lines.append("    (void)nafs_resume_depth;")
         self.handlers = []
         self.handler_counter = 0
+        self.cont_labels = []
+        self.active_rid = 0
+        self.used_rid = False
         self.scopes.append(dict(zip(signature.params, signature.c_params)))
         self.in_function = True
         self.fault_expr = "fault"
         self.done_label = "nafs_fn_done"
-        self.handlers = []
+        self.fault_label = "nafs_fn_fault"
+        self.resume_label = "nafs_fn_resume"
         self.ledger_stack.append([])
         for contract_name in function.contracts:
             contract = self.analysis.contracts.get(contract_name)
@@ -477,27 +576,45 @@ class CGenerator:
                 if isinstance(stmt, ast.AletheiaAssert):
                     expr = self._expr(stmt.condition, guard=True)
                     lines.append(f"    if (!({expr})) {{")
-                    lines.append(f"        nafs_fault_set(fault, NAFS_INQISAM, {_c_string('muqawala ' + contract_name + ' invariant failed')}, {stmt.line});")
-                    lines.append("        goto nafs_fn_done;")
+                    lines.append(
+                        f"        nafs_fault_set(fault, NAFS_INQISAM, "
+                        f"{_c_string('muqawala ' + contract_name + ' invariant failed')}, {stmt.line});"
+                    )
+                    lines.append("        goto nafs_fn_abort;")
                     lines.append("    }")
-        body = self._statements(function.node.body, 2)
+        lines.append(f"    nafs_text({_c_string('mashru ' + name + ' enter' + chr(10))});")
+        lines.append("    nafs_budget_reset(&nafs_runtime);")
+        body = self._statements(function.node.body, 1)
         lines.extend(body)
         lines.append("    goto nafs_fn_done;")
-        handler_lines = self._handler_labels(fault_expr="fault", label="nafs_fn_done")
-        lines.extend(handler_lines)
-        lines.append("nafs_fn_done:")
+        lines.extend(self._handler_labels())
+        lines.append("nafs_fn_fault:")
         lines.extend(self._handler_dispatch("fault"))
+        lines.append("    goto nafs_fn_done;")
+        lines.append("nafs_fn_done:")
         lines.append("    if (nafs_check(fault)) {")
         for ledger in self.ledger_stack[-1]:
-            lines.append(f"        if (!nafs_ledger_seal(&{ledger}, fault)) {{ goto nafs_fn_done; }}")
+            lines.append("        if (!nafs_ledger_seal(&" + ledger + ", fault)) {")
+            lines.append("            nafs_resume = 0;")
+            lines.append("            goto nafs_fn_fault;")
+            lines.append("        }")
         lines.append("    }")
+        lines.append(f"    nafs_text({_c_string('mashru ' + name + ' arbah ')});")
+        lines.append("    nafs_say_i64(nafs_ret);")
+        lines.append('    nafs_text("\\n");')
+        lines.append("nafs_fn_abort:")
         lines.append("    nafs_runtime = nafs_saved;")
         lines.append("    return nafs_ret;")
+        if self.handlers:
+            lines.append("nafs_fn_resume:")
+            lines.extend(self._resume_switch("nafs_fn_done"))
         lines.append("}")
         self.ledger_stack.pop()
         self.in_function = False
         self.fault_expr = "&fault"
         self.done_label = "nafs_done"
+        self.fault_label = "nafs_fault"
+        self.resume_label = "nafs_resume_dispatch"
         self.scopes.pop()
         self.handlers = []
         self._emit("\n".join(lines))
@@ -507,73 +624,133 @@ class CGenerator:
         lines.append("static int nafs_run(NafsSink sink) {")
         lines.append("    NafsFault fault;")
         lines.append("    nafs_i64 nafs_result = 0;")
-        lines.append("    int nafs_handled = 0;")
+        lines.append("    int nafs_resume = 0;")
+        lines.append("    int nafs_resume_stack[64];")
+        lines.append("    int nafs_resume_depth = 0;")
         lines.append("    fault.code = NAFS_OK;")
         lines.append("    fault.message = 0;")
         lines.append("    fault.line = 0;")
         lines.append("    nafs_sink = sink;")
         lines.append("    nafs_runtime.frame = NAFS_FRAME_EGO;")
+        lines.append("    nafs_runtime.frame_depth = 0;")
         lines.append("    nafs_runtime.budget = 0;")
         lines.append("    nafs_runtime.spent = 0;")
         lines.append("    nafs_runtime.budget_set = 0;")
         lines.append("    (void)nafs_result;")
-        lines.append("    (void)nafs_handled;")
+        lines.append("    (void)nafs_resume;")
+        lines.append("    (void)nafs_resume_stack;")
+        lines.append("    (void)nafs_resume_depth;")
         self.scopes = [{}]
         self.in_function = False
         self.fault_expr = "&fault"
         self.done_label = "nafs_done"
+        self.fault_label = "nafs_fault"
+        self.resume_label = "nafs_resume_dispatch"
         self.handlers = []
         self.handler_counter = 0
+        self.cont_labels = []
+        self.active_rid = 0
+        self.used_rid = False
         self.ledger_stack = [[]]
         entry = self.analysis.program.entry
         lines.append(f"    nafs_text({_c_string('ritual ' + entry.name + ' ousia=' + entry.ontology + chr(10))});")
-        for stmt in entry.body:
-            lines.extend(self._statement(stmt, 2))
+        lines.extend(self._statements(entry.body, 1))
         lines.append("    goto nafs_done;")
-        lines.extend(self._handler_labels(fault_expr="&fault", label="nafs_done"))
+        lines.extend(self._handler_labels())
+        lines.append("nafs_fault:")
+        lines.extend(self._handler_dispatch("&fault"))
+        lines.append("    goto nafs_done;")
         lines.append("nafs_done:")
-        lines.extend(self._handler_dispatch("fault"))
         lines.append("    if (!nafs_check(&fault)) {")
         lines.append("        nafs_fault_emit(&fault);")
         lines.append("        return (int)fault.code;")
         lines.append("    }")
         for ledger in self.ledger_stack[0]:
-            lines.append(f"    if (!nafs_ledger_seal(&{ledger}, &fault)) {{")
-            lines.append("        nafs_fault_emit(&fault);")
-            lines.append("        return (int)fault.code;")
+            lines.append("    if (!nafs_ledger_seal(&" + ledger + ", &fault)) {")
+            lines.append("        nafs_resume = 0;")
+            lines.append("        goto nafs_fault;")
             lines.append("    }")
-        lines.append("    nafs_text(\"nihaya clean\\n\");")
+        lines.append('    nafs_text("nihaya clean\\n");')
         lines.append("    return 0;")
+        if self.handlers:
+            lines.append("nafs_resume_dispatch:")
+            lines.extend(self._resume_switch("nafs_done"))
         lines.append("}")
         lines.append("int nafs_entry(NafsSink sink) {")
         lines.append("    return nafs_run(sink);")
         lines.append("}")
         self._emit("\n".join(lines))
 
+    def _resume_switch(self, default_label: str) -> list[str]:
+        lines: list[str] = []
+        labels = list(dict.fromkeys(self.cont_labels))
+        if not labels:
+            lines.append(f"    goto {default_label};")
+            return lines
+        lines.append("    switch (nafs_resume) {")
+        for rid in labels:
+            lines.append(f"        case {rid}: goto nafs_cont_{rid};")
+        lines.append(f"        default: goto {default_label};")
+        lines.append("    }")
+        return lines
+
     def _statements(self, statements: list[ast.Stmt], indent: int) -> list[str]:
         lines: list[str] = []
+        space = "    " * indent
+        block_id = self._new_block()
+        lines.append(f"{space}nafs_u64 nafs_fd_{block_id} = nafs_runtime.frame_depth;")
         for stmt in statements:
             lines.extend(self._statement(stmt, indent))
+        lines.append(f"{space}while (nafs_runtime.frame_depth > nafs_fd_{block_id}) {{ nafs_frame_pop(&nafs_runtime); }}")
         return lines
 
     def _statement(self, stmt: ast.Stmt, indent: int) -> list[str]:
+        saved_rid = self.active_rid
+        saved_used = self.used_rid
+        rid = self._new_cont()
+        self.active_rid = rid
+        self.used_rid = False
+        lines = self._statement_inner(stmt, indent)
+        used = self.used_rid
+        self.active_rid = saved_rid
+        self.used_rid = saved_used
+        if used and self.handlers:
+            lines.append(f"nafs_cont_{rid}:")
+            self.cont_labels.append(rid)
+        return lines
+
+    def _statement_inner(self, stmt: ast.Stmt, indent: int) -> list[str]:
         space = "    " * indent
         if isinstance(stmt, ast.FrameShift):
             frame = {"id": "NAFS_FRAME_ID", "ego": "NAFS_FRAME_EGO", "superego": "NAFS_FRAME_SUPEREGO"}[stmt.target]
-            return [f"{space}nafs_frame_switch(&nafs_runtime, {frame});"]
+            kairos = self._const_text(stmt.kairos)
+            suffix = f" kairos={kairos}" if kairos else ""
+            return [
+                f"{space}nafs_frame_switch(&nafs_runtime, {frame});",
+                f"{space}nafs_text({_c_string('frame ' + stmt.target + suffix + chr(10))});",
+            ]
         if isinstance(stmt, ast.StateBind):
             cname = self.var_names[id(stmt)]
             self.scopes[-1][stmt.name] = cname
             value = self._expr(stmt.value) if stmt.value is not None else "0"
             if self.in_function:
-                return [
+                lines = [
                     f"{space}nafs_i64 {cname} = {value};",
-                    f"{space}if (!nafs_check({self.fault_expr})) {{ goto {self.done_label}; }}",
+                    self._check(space),
                 ]
-            return [
-                f"{space}{cname} = {value};",
-                f"{space}if (!nafs_check({self.fault_expr})) {{ goto {self.done_label}; }}",
-            ]
+            else:
+                lines = [
+                    f"{space}{cname} = {value};",
+                    self._check(space),
+                ]
+            lines.extend(
+                [
+                    f"{space}nafs_text({_c_string('state ' + stmt.name + '=')});",
+                    f"{space}nafs_say_i64({cname});",
+                    f'{space}nafs_text("\\n");',
+                ]
+            )
+            return lines
         if isinstance(stmt, ast.DaftarDecl):
             cname = self.ledger_names[id(stmt)]
             self.ledger_stack[-1].append(cname)
@@ -593,45 +770,73 @@ class CGenerator:
             ledger = self._resolve_ledger(stmt.ledger)
             if stmt.direction == "istithmar" and stmt.field_name == "debit":
                 amount = self._expr(stmt.amount) if stmt.amount is not None else "0"
+                self.used_rid = True
                 return [
-                    f"{space}if (!nafs_ledger_debit(&{ledger}, (nafs_u64)({amount}), {self.fault_expr})) {{ goto {self.done_label}; }}",
+                    f"{space}if (!nafs_ledger_debit(&{ledger}, (nafs_i64)({amount}), {self.fault_expr})) "
+                    f"{{ nafs_resume = {self.active_rid}; goto {self.fault_label}; }}",
                     f'{space}nafs_text({_c_string("ledger " + stmt.ledger + " istithmar debit=")});',
-                    f'{space}nafs_say_i64((nafs_i64){ledger}.debit);',
+                    f"{space}nafs_say_i64((nafs_i64){ledger}.debit);",
                     f'{space}nafs_text(" credit=");',
-                    f'{space}nafs_say_i64((nafs_i64){ledger}.credit);',
+                    f"{space}nafs_say_i64((nafs_i64){ledger}.credit);",
                     f'{space}nafs_text(" live=");',
-                    f'{space}nafs_say_i64((nafs_i64){ledger}.live);',
-                    f'{space}nafs_text({_c_string(chr(10))});',
+                    f"{space}nafs_say_i64((nafs_i64){ledger}.live);",
+                    f"{space}nafs_text({_c_string(chr(10))});",
                 ]
             amount = self._expr(stmt.amount) if stmt.amount is not None else "0"
             settle = "1" if stmt.direction == "tasfiya" else "0"
             return [
-                f"{space}nafs_ledger_credit(&{ledger}, (nafs_u64)({amount}), {settle});",
-                f"{space}if (!nafs_check({self.fault_expr})) {{ goto {self.done_label}; }}",
+                f"{space}nafs_ledger_credit(&{ledger}, (nafs_i64)({amount}), {settle}, {self.fault_expr});",
+                self._check(space),
                 f'{space}nafs_text({_c_string("ledger " + stmt.ledger + " tasfiya debit=")});',
-                f'{space}nafs_say_i64((nafs_i64){ledger}.debit);',
+                f"{space}nafs_say_i64((nafs_i64){ledger}.debit);",
                 f'{space}nafs_text(" credit=");',
-                f'{space}nafs_say_i64((nafs_i64){ledger}.credit);',
+                f"{space}nafs_say_i64((nafs_i64){ledger}.credit);",
                 f'{space}nafs_text(" live=");',
-                f'{space}nafs_say_i64((nafs_i64){ledger}.live);',
-                f'{space}nafs_text({_c_string(chr(10))});',
+                f"{space}nafs_say_i64((nafs_i64){ledger}.live);",
+                f"{space}nafs_text({_c_string(chr(10))});",
             ]
         if isinstance(stmt, ast.RaasmalDecl):
-            amount = self._expr(stmt.amount)
-            return [
-                f"{space}nafs_budget_set(&nafs_runtime, (nafs_u64)({amount}));",
-                f"{space}if (!nafs_check({self.fault_expr})) {{ goto {self.done_label}; }}",
-            ]
+            value = self._expr(stmt.amount)
+            simple = re.match(r"^[A-Za-z_][A-Za-z0-9_]*$|^-?\d+$", value) is not None
+            lines: list[str] = []
+            if simple:
+                chosen = value
+            else:
+                self.frame_counter += 1
+                chosen = f"nafs_ras_{self.frame_counter}"
+                lines.append(f"{space}nafs_i64 {chosen} = {value};")
+            lines.extend(
+                [
+                    f"{space}if ({chosen} < 0) {{",
+                    f"        nafs_fault_set({self.fault_expr}, NAFS_IFLAS, \"negative raasmal\", {stmt.line});",
+                    self._fault_goto(space + "    "),
+                    f"{space}}}",
+                    f"{space}nafs_budget_set(&nafs_runtime, (nafs_u64)({chosen}));",
+                    self._check(space),
+                    f'{space}nafs_text("raasmal ");',
+                    f"{space}nafs_say_i64({chosen});",
+                    f'{space}nafs_text("\\n");',
+                ]
+            )
+            return lines
         if isinstance(stmt, ast.Sharika):
-            lines = [f"{space}nafs_text({_c_string('sharika ' + stmt.name + ' enter' + chr(10))});"]
-            lines.append(f"{space}{{")
-            lines.append(f"{space}    NafsFrameState nafs_saved_company = nafs_runtime;")
+            lines = [
+                f"{space}nafs_text({_c_string('sharika ' + stmt.name + ' enter' + chr(10))});",
+                f"{space}{{",
+                f"{space}    NafsFrameState nafs_saved_company = nafs_runtime;",
+                f"{space}    nafs_budget_reset(&nafs_runtime);",
+            ]
             self.scopes.append({})
             self.ledger_stack.append([])
             lines.extend(self._statements(stmt.body, indent + 1))
-            local_ledgers = list(self.ledger_stack[-1])
+            local_ledgers = sorted(
+                self.ledger_stack[-1], key=lambda item: self.ledger_name_map.get(item, item)
+            )
             for ledger in local_ledgers:
-                lines.append(f"{space}    if (!nafs_ledger_seal(&{ledger}, {self.fault_expr})) {{ goto {self.done_label}; }}")
+                self.used_rid = True
+                lines.append(f"{space}    if (!nafs_ledger_seal(&{ledger}, {self.fault_expr})) {{")
+                lines.append(f"        nafs_resume = {self.active_rid}; goto {self.fault_label};")
+                lines.append(f"{space}    }}")
             lines.append(f"{space}    nafs_runtime = nafs_saved_company;")
             self.ledger_stack.pop()
             self.scopes.pop()
@@ -641,11 +846,11 @@ class CGenerator:
                     orig = self.ledger_name_map.get(ledger, ledger)
                     sep = ", " if i > 0 else ""
                     lines.append(f'{space}    nafs_text({_c_string(sep + orig + ":")});')
-                    lines.append(f'{space}    nafs_say_i64((nafs_i64){ledger}.debit);')
+                    lines.append(f"{space}    nafs_say_i64((nafs_i64){ledger}.debit);")
                     lines.append(f'{space}    nafs_text("/");')
-                    lines.append(f'{space}    nafs_say_i64((nafs_i64){ledger}.credit);')
+                    lines.append(f"{space}    nafs_say_i64((nafs_i64){ledger}.credit);")
                     lines.append(f'{space}    nafs_text("/");')
-                    lines.append(f'{space}    nafs_say_i64((nafs_i64){ledger}.live);')
+                    lines.append(f"{space}    nafs_say_i64((nafs_i64){ledger}.live);")
                 lines.append(f'{space}    nafs_text({_c_string(chr(10))});')
             else:
                 lines.append(f'{space}    nafs_text({_c_string("sharika " + stmt.name + " seal void" + chr(10))});')
@@ -668,32 +873,72 @@ class CGenerator:
                     self.scopes.pop()
                 lines.append(f"{space}}}")
                 return lines
-            lines: list[str] = []
+            lines = [f"{space}{{"]
             self.scopes.append({})
-            lines.extend(self._statements(stmt.body, indent))
+            lines.extend(self._statements(stmt.body, indent + 1))
             self.scopes.pop()
+            if stmt.orelse is not None:
+                lines.append(f"{space}}} else {{")
+                self.scopes.append({})
+                lines.extend(self._statements(stmt.orelse, indent + 1))
+                self.scopes.pop()
+            lines.append(f"{space}}}")
             return lines
         if isinstance(stmt, ast.ThymosLoop):
             self.frame_counter += 1
             idx = self.frame_counter
             limit = self._expr(stmt.limit)
+            loop_name = f"{stmt.kind}:{stmt.line}"
+            strict = stmt.kind == "thymos"
             lines = [
                 f"{space}{{",
-                f"{space}    nafs_u64 nafs_i_{idx} = 0;",
-                f"{space}    while (nafs_i_{idx} < (nafs_u64)({limit})) {{",
-                f"{space}        if (!({self._expr(stmt.condition, guard=True)})) {{ break; }}",
+                f"{space}    nafs_u64 nafs_fd_{idx} = nafs_runtime.frame_depth;",
+                f"{space}    nafs_i64 nafs_lim_{idx} = (nafs_i64)({limit});",
+                f"{space}    nafs_i64 nafs_i_{idx} = 0;",
+                f"{space}    if (nafs_lim_{idx} <= 0) {{",
+                f"        nafs_fault_set({self.fault_expr}, NAFS_INQISAM, \"kairos limit must be positive\", {stmt.line});",
+                self._fault_goto(space + "        "),
+                f"{space}    }}",
+                f"{space}    while (1) {{",
+                f"{space}        if (nafs_i_{idx} >= nafs_lim_{idx}) {{",
             ]
+            if strict:
+                lines.extend(
+                    [
+                        f"            nafs_fault_set({self.fault_expr}, NAFS_IFLAS, "
+                        f"{_c_string('thymos exhausted at ' + loop_name)}, {stmt.line});",
+                        self._fault_goto(space + "            "),
+                    ]
+                )
+            else:
+                lines.append("            break;")
+            lines.extend(
+                [
+                    f"{space}        }}",
+                    f"{space}        if (!({self._expr(stmt.condition, guard=True)})) {{ break; }}",
+                ]
+            )
             self.scopes.append({})
             lines.extend(self._statements(stmt.body, indent + 2))
             self.scopes.pop()
-            lines.append(f"{space}        nafs_i_{idx}++;")
-            lines.append(f"{space}    }}")
-            if stmt.kind == "thymos":
-                lines.append(f"{space}    if (nafs_i_{idx} >= (nafs_u64)({limit}) && ({self._expr(stmt.condition, guard=True)})) {{")
-                lines.append(f"{space}        nafs_fault_set({self.fault_expr}, NAFS_IFLAS, \"thymos exhausted\", {stmt.line});")
-                lines.append(f"{space}        goto {self.done_label};")
-                lines.append(f"{space}    }}")
-            lines.append(f"{space}}}")
+            lines.extend(
+                [
+                    f"{space}        nafs_i_{idx}++;",
+                    f'{space}        nafs_text({_c_string("kairos " + loop_name + " tick ")});',
+                    f"{space}        nafs_say_i64(nafs_i_{idx});",
+                    f'{space}        nafs_text("/");',
+                    f"{space}        nafs_say_i64(nafs_lim_{idx});",
+                    f'{space}        nafs_text({_c_string(chr(10))});',
+                    f"{space}    }}",
+                    f'{space}    nafs_text({_c_string("kairos " + loop_name + " settle ")});',
+                    f"{space}    nafs_say_i64(nafs_i_{idx});",
+                    f'{space}    nafs_text("/");',
+                    f"{space}    nafs_say_i64(nafs_lim_{idx});",
+                    f'{space}    nafs_text({_c_string(chr(10))});',
+                    f"{space}    while (nafs_runtime.frame_depth > nafs_fd_{idx}) {{ nafs_frame_pop(&nafs_runtime); }}",
+                    f"{space}}}",
+                ]
+            )
             return lines
         if isinstance(stmt, ast.KhatarBlock):
             self.handler_counter += 1
@@ -710,22 +955,22 @@ class CGenerator:
             if self.in_function:
                 return [
                     f"{space}nafs_ret = {value};",
-                    f"{space}if (!nafs_check({self.fault_expr})) {{ goto {self.done_label}; }}",
+                    self._check(space),
                     f"{space}goto {self.done_label};",
                 ]
             return [
                 f"{space}nafs_result = {value};",
-                f"{space}if (!nafs_check({self.fault_expr})) {{ goto {self.done_label}; }}",
-                f"{space}nafs_text(\"arbah \");",
+                self._check(space),
+                f'{space}nafs_text("arbah ");',
                 f"{space}nafs_say_i64(nafs_result);",
-                f"{space}nafs_text(\"\\n\");",
+                f'{space}nafs_text("\\n");',
             ]
         if isinstance(stmt, ast.AletheiaAssert):
             value = self._expr(stmt.condition)
             return [
                 f"{space}if (!({value})) {{",
-                f"{space}    nafs_fault_set({self.fault_expr}, NAFS_INQISAM, \"aletheia invariant failed\", {stmt.line});",
-                f"{space}    goto {self.done_label};",
+                f"        nafs_fault_set({self.fault_expr}, NAFS_INQISAM, \"aletheia invariant failed\", {stmt.line});",
+                self._fault_goto(space + "    "),
                 f"{space}}}",
             ]
         if isinstance(stmt, ast.Assignment):
@@ -733,7 +978,7 @@ class CGenerator:
             value = self._expr(stmt.value)
             return [
                 f"{space}{cname} = {value};",
-                f"{space}if (!nafs_check({self.fault_expr})) {{ goto {self.done_label}; }}",
+                self._check(space),
             ]
         if isinstance(stmt, ast.Say):
             lines: list[str] = []
@@ -741,18 +986,21 @@ class CGenerator:
                 if isinstance(value, ast.StringLit):
                     lines.append(f"{space}nafs_text({_c_string('qal ' + value.value + chr(10))});")
                 else:
-                    lines.append(f"{space}nafs_text(\"qal \");")
-                    lines.append(f"{space}nafs_say_i64({self._expr(value)});")
-                    lines.append(f"{space}if (!nafs_check({self.fault_expr})) {{ goto {self.done_label}; }}")
-                    lines.append(f"{space}nafs_text(\"\\n\");")
+                    self.frame_counter += 1
+                    temp = f"nafs_say_{self.frame_counter}"
+                    lines.append(f"{space}nafs_i64 {temp} = (nafs_i64)({self._expr(value)});")
+                    lines.append(self._check(space))
+                    lines.append(f'{space}nafs_text("qal ");')
+                    lines.append(f"{space}nafs_say_i64({temp});")
+                    lines.append(f'{space}nafs_text("\\n");')
             return lines
         if isinstance(stmt, ast.NomosLaw):
             condition = self._expr(stmt.condition, guard=True)
             message = stmt.message or "nomos law failed"
             return [
                 f"{space}if (!({condition})) {{",
-                f"{space}    nafs_fault_set({self.fault_expr}, NAFS_APORIA, {_c_string(message)}, {stmt.line});",
-                f"{space}    goto {self.done_label};",
+                f"        nafs_fault_set({self.fault_expr}, NAFS_APORIA, {_c_string(message)}, {stmt.line});",
+                self._fault_goto(space + "    "),
                 f"{space}}}",
             ]
         if isinstance(stmt, ast.TheoriaTrace):
@@ -761,9 +1009,12 @@ class CGenerator:
                 if isinstance(value, ast.StringLit):
                     lines.append(f"{space}nafs_text({_c_string('theoria ' + value.value + chr(10))});")
                 else:
+                    self.frame_counter += 1
+                    temp = f"nafs_theoria_{self.frame_counter}"
+                    lines.append(f"{space}nafs_i64 {temp} = (nafs_i64)({self._expr(value)});")
+                    lines.append(self._check(space))
                     lines.append(f'{space}nafs_text("theoria ");')
-                    lines.append(f"{space}nafs_say_i64({self._expr(value)});")
-                    lines.append(f"{space}if (!nafs_check({self.fault_expr})) {{ goto {self.done_label}; }}")
+                    lines.append(f"{space}nafs_say_i64({temp});")
                     lines.append(f'{space}nafs_text("\\n");')
             return lines
         if isinstance(stmt, ast.DialogosRead):
@@ -773,7 +1024,8 @@ class CGenerator:
         if isinstance(stmt, ast.Katharsis):
             ledger = self._resolve_ledger(stmt.ledger)
             return [
-                f"{space}nafs_ledger_credit(&{ledger}, 0, 1);",
+                f"{space}nafs_ledger_credit(&{ledger}, 0, 1, {self.fault_expr});",
+                self._check(space),
                 f'{space}nafs_text({_c_string("ledger " + stmt.ledger + " katharsis debit=")});',
                 f"{space}nafs_say_i64((nafs_i64){ledger}.debit);",
                 f'{space}nafs_text(" credit=");',
@@ -804,13 +1056,22 @@ class CGenerator:
                 "iflas": "NAFS_IFLAS",
                 "aporia": "NAFS_APORIA",
             }[stmt.kind]
-            message = stmt.message or stmt.kind
             return [
-                f"{space}nafs_fault_set({self.fault_expr}, {code}, {_c_string(message)}, {stmt.line});",
-                f"{space}goto {self.done_label};",
+                f"{space}nafs_fault_set({self.fault_expr}, {code}, \"explicit fault\", {stmt.line});",
+                self._fault_goto(space),
             ]
         if isinstance(stmt, ast.TijaraBlock):
-            lines = [f"{space}{{"]
+            self.frame_counter += 1
+            idx = self.frame_counter
+            amount = self._expr(stmt.amount) if stmt.amount is not None else "0"
+            lines = [
+                f"{space}{{",
+                f"{space}    nafs_i64 nafs_tij_{idx} = (nafs_i64)({amount});",
+                self._check(space + "    "),
+                f'{space}    nafs_text("tijara amount=");',
+                f"{space}    nafs_say_i64(nafs_tij_{idx});",
+                f'{space}    nafs_text("\\n");',
+            ]
             self.scopes.append({})
             lines.extend(self._statements(stmt.body, indent + 1))
             self.scopes.pop()
@@ -818,7 +1079,10 @@ class CGenerator:
             return lines
         if isinstance(stmt, ast.ExprStmt):
             value = self._expr(stmt.value)
-            return [f"{space}(void)({value});", f"{space}if (!nafs_check({self.fault_expr})) {{ goto {self.done_label}; }}"]
+            return [
+                f"{space}(void)({value});",
+                self._check(space),
+            ]
         raise CodegenError(f"unsupported statement {type(stmt).__name__}")
 
     def _expr(self, expr: ast.Expr, guard: bool = False) -> str:
@@ -914,34 +1178,49 @@ class CGenerator:
             return f"nafs_fn_{_ident(expr.callee)}({', '.join(values)})"
         raise CodegenError(f"unsupported expression {type(expr).__name__}")
 
-    def _handler_labels(self, fault_expr: str, label: str) -> list[str]:
+    def _handler_labels(self) -> list[str]:
         lines: list[str] = []
         for handler in self.handlers:
             lines.append(f"{handler.label}:")
             lines.append("    {")
             lines.append("    NafsFrameState nafs_handler_saved = nafs_runtime;")
             for line in handler.code.splitlines():
-                lines.append("        " + line)
-            lines.append("    nafs_runtime = nafs_handler_saved;")
+                lines.append("    " + line)
+            lines.append("        nafs_runtime = nafs_handler_saved;")
             lines.append("    }")
-            lines.append(f"    goto {label};")
+            lines.append("    nafs_resume = nafs_resume_stack[--nafs_resume_depth];")
+            lines.append(f"    goto {self.resume_label};")
         return lines
 
     def _handler_dispatch(self, fault_expr: str) -> list[str]:
         lines: list[str] = []
         for handler in reversed(self.handlers):
             condition = (
-                f"{fault_expr}->code != NAFS_OK"
+                f"({fault_expr})->code != NAFS_OK"
                 if handler.kind == "*"
-                else f"{fault_expr}->code == NAFS_{handler.kind.upper()}"
+                else f"({fault_expr})->code == NAFS_{handler.kind.upper()}"
             )
-            lines.append(f"    if (!nafs_handled && {handler.active} && {condition}) {{")
-            lines.append("        nafs_handled = 1;")
+            lines.append(f"    if ({handler.active} && {condition}) {{")
             lines.append(f"        {handler.active} = 0;")
-            lines.append(f"        {fault_expr}->code = NAFS_OK;")
+            lines.append(f"        nafs_khatar_caught({fault_expr});")
+            lines.append("        nafs_resume_stack[nafs_resume_depth++] = nafs_resume;")
+            lines.append(f"        ({fault_expr})->code = NAFS_OK;")
+            lines.append(f"        ({fault_expr})->message = 0;")
             lines.append(f"        goto {handler.label};")
             lines.append("    }")
         return lines
+
+    @staticmethod
+    def _const_text(expr: ast.Expr | None) -> str:
+        if expr is None:
+            return ""
+        if isinstance(expr, ast.Name):
+            return expr.value
+        if isinstance(expr, ast.IntLit):
+            return str(expr.value)
+        if isinstance(expr, ast.StringLit):
+            return expr.value
+        return ""
 
 
 def generate_c(analysis: Analysis) -> str:
@@ -1004,7 +1283,7 @@ def validate_c(source: str) -> list[str]:
     if "#include" in source:
         issues.append("freestanding output must not include headers")
     for typedef in ("nafs_u8", "nafs_i8", "nafs_u16", "nafs_i16", "nafs_u32", "nafs_i32", "nafs_u64", "nafs_i64"):
-        if f"typedef" not in source or typedef not in source:
+        if "typedef" not in source or typedef not in source:
             issues.append(f"missing fixed-width typedef {typedef}")
     for name in ("nafs_entry", "nafs_run", "nafs_ledger_debit", "nafs_ledger_credit", "nafs_budget_check"):
         if name not in source:

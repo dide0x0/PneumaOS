@@ -32,6 +32,8 @@ typedef struct {
 
 typedef struct {
     NafsFrame frame;
+    NafsFrame frame_stack[64];
+    nafs_u64 frame_depth;
     nafs_u64 budget;
     nafs_u64 spent;
     int budget_set;
@@ -72,9 +74,13 @@ static void nafs_say_i64(nafs_i64 value) {
     char buffer[32];
     nafs_u64 magnitude;
     int index = 31;
+    int negative = 0;
     buffer[index] = 0;
-    if (value < 0) {
+    if (value < 0 && nafs_runtime.frame == NAFS_FRAME_ID) {
+        magnitude = (nafs_u64)value;
+    } else if (value < 0) {
         magnitude = (nafs_u64)(-(value + 1)) + 1;
+        negative = 1;
     } else {
         magnitude = (nafs_u64)value;
     }
@@ -86,7 +92,7 @@ static void nafs_say_i64(nafs_i64 value) {
             magnitude /= 10;
         }
     }
-    if (value < 0) {
+    if (negative != 0) {
         buffer[--index] = '-';
     }
     {
@@ -99,7 +105,24 @@ static void nafs_say_i64(nafs_i64 value) {
 }
 
 static void nafs_frame_switch(NafsFrameState *state, NafsFrame frame) {
+    if (state->frame_depth < 64) {
+        state->frame_stack[state->frame_depth] = state->frame;
+        state->frame_depth++;
+    }
     state->frame = frame;
+}
+
+static void nafs_frame_pop(NafsFrameState *state) {
+    if (state->frame_depth > 0) {
+        state->frame_depth--;
+        state->frame = state->frame_stack[state->frame_depth];
+    }
+}
+
+static void nafs_budget_reset(NafsFrameState *state) {
+    state->budget = 0;
+    state->spent = 0;
+    state->budget_set = 0;
 }
 
 static void nafs_budget_set(NafsFrameState *state, nafs_u64 amount) {
@@ -116,23 +139,33 @@ static int nafs_budget_check(NafsFrameState *state, nafs_u64 amount, NafsFault *
     return 1;
 }
 
-static int nafs_ledger_debit(NafsLedger *ledger, nafs_u64 amount, NafsFault *fault) {
-    if (!nafs_budget_check(&nafs_runtime, amount, fault)) {
+static int nafs_ledger_debit(NafsLedger *ledger, nafs_i64 amount, NafsFault *fault) {
+    if (amount < 0) {
+        nafs_fault_set(fault, NAFS_INQISAM, "negative istithmar", 0);
         return 0;
     }
-    ledger->debit += amount;
-    ledger->live += amount;
-    nafs_runtime.spent += amount;
+    if (!nafs_budget_check(&nafs_runtime, (nafs_u64)amount, fault)) {
+        return 0;
+    }
+    ledger->debit += (nafs_u64)amount;
+    ledger->live += (nafs_u64)amount;
+    nafs_runtime.spent += (nafs_u64)amount;
     return 1;
 }
 
-static void nafs_ledger_credit(NafsLedger *ledger, nafs_u64 amount, int settle) {
+static void nafs_ledger_credit(NafsLedger *ledger, nafs_i64 amount, int settle, NafsFault *fault) {
     if (settle != 0) {
-        ledger->credit = ledger->debit;
+        if (ledger->debit > ledger->credit) {
+            ledger->credit = ledger->debit;
+        }
         ledger->live = 0;
     } else {
-        ledger->credit += amount;
-        ledger->live = ledger->live > amount ? ledger->live - amount : 0;
+        if (amount < 0) {
+            nafs_fault_set(fault, NAFS_INQISAM, "negative tasfiya", 0);
+            return;
+        }
+        ledger->credit += (nafs_u64)amount;
+        ledger->live = ledger->live > (nafs_u64)amount ? ledger->live - (nafs_u64)amount : 0;
     }
 }
 
@@ -149,11 +182,9 @@ static int nafs_ledger_seal(NafsLedger *ledger, NafsFault *fault) {
 }
 
 static nafs_i64 nafs_add(nafs_i64 left, nafs_i64 right, NafsFault *fault) {
+    (void)fault;
     if (nafs_runtime.frame == NAFS_FRAME_ID) {
         return (nafs_i64)((nafs_u64)left + (nafs_u64)right);
-    }
-    if (nafs_runtime.frame == NAFS_FRAME_SUPEREGO) {
-        return left + right;
     }
     return left + right;
 }
@@ -164,7 +195,7 @@ static nafs_i64 nafs_sub(nafs_i64 left, nafs_i64 right, NafsFault *fault) {
     }
     if (nafs_runtime.frame == NAFS_FRAME_SUPEREGO) {
         nafs_i64 result = left - right;
-        if (result < 0 && nafs_runtime.budget_set != 0 && (nafs_u64)(-result) > nafs_runtime.budget) {
+        if (result < 0 && nafs_runtime.budget_set != 0 && (nafs_u64)(-(result + 1)) + 1 > nafs_runtime.budget) {
             nafs_fault_set(fault, NAFS_IFLAS, "negative settlement exceeds raasmal", 0);
         }
         return result;
@@ -187,15 +218,22 @@ static nafs_i64 nafs_mul(nafs_i64 left, nafs_i64 right, NafsFault *fault) {
 }
 
 static nafs_i64 nafs_div(nafs_i64 left, nafs_i64 right, NafsFault *fault) {
-    if (right == 0) {
-        nafs_fault_set(fault, NAFS_INQISAM, "division by zero", 0);
-        return 0;
-    }
     if (nafs_runtime.frame == NAFS_FRAME_ID) {
+        if ((nafs_u64)right == 0) {
+            nafs_fault_set(fault, NAFS_INQISAM, "raw division by zero", 0);
+            return 0;
+        }
         return (nafs_i64)((nafs_u64)left / (nafs_u64)right);
     }
-    if (nafs_runtime.frame == NAFS_FRAME_SUPEREGO && left % right != 0) {
-        nafs_fault_set(fault, NAFS_INQISAM, "inexact ratio split", 0);
+    if (nafs_runtime.frame == NAFS_FRAME_SUPEREGO) {
+        if (right == 0 || left % right != 0) {
+            nafs_fault_set(fault, NAFS_INQISAM, "inexact superego ratio split", 0);
+            return 0;
+        }
+        return left / right;
+    }
+    if (right == 0) {
+        nafs_fault_set(fault, NAFS_INQISAM, "signed division by zero", 0);
         return 0;
     }
     return left / right;
@@ -214,6 +252,9 @@ static nafs_i64 nafs_gt(nafs_i64 left, nafs_i64 right, NafsFault *fault) {
 
 static nafs_i64 nafs_guard_gt(nafs_i64 left, nafs_i64 right, NafsFault *fault) {
     (void)fault;
+    if (nafs_runtime.frame == NAFS_FRAME_ID) {
+        return (nafs_u64)left > (nafs_u64)right;
+    }
     return left > right;
 }
 
@@ -226,11 +267,19 @@ static nafs_i64 nafs_lt(nafs_i64 left, nafs_i64 right, NafsFault *fault) {
 }
 
 static nafs_i64 nafs_le(nafs_i64 left, nafs_i64 right, NafsFault *fault) {
-    return !nafs_gt(left, right, fault);
+    (void)fault;
+    if (nafs_runtime.frame == NAFS_FRAME_ID) {
+        return (nafs_u64)left <= (nafs_u64)right;
+    }
+    return left <= right;
 }
 
 static nafs_i64 nafs_ge(nafs_i64 left, nafs_i64 right, NafsFault *fault) {
-    return !nafs_lt(left, right, fault);
+    (void)fault;
+    if (nafs_runtime.frame == NAFS_FRAME_ID) {
+        return (nafs_u64)left >= (nafs_u64)right;
+    }
+    return left >= right;
 }
 
 static nafs_i64 nafs_eq(nafs_i64 left, nafs_i64 right, NafsFault *fault) {
@@ -253,7 +302,7 @@ static nafs_i64 nafs_neg(nafs_i64 value, NafsFault *fault) {
 
 static nafs_i64 nafs_khaos(nafs_i64 value, NafsFault *fault) {
     if (nafs_runtime.frame != NAFS_FRAME_ID) {
-        nafs_fault_set(fault, NAFS_INQISAM, "khaos outside id", 0);
+        nafs_fault_set(fault, NAFS_INQISAM, "khaos dereference outside id", 0);
         return 0;
     }
     return value;
@@ -261,6 +310,20 @@ static nafs_i64 nafs_khaos(nafs_i64 value, NafsFault *fault) {
 
 static int nafs_check(NafsFault *fault) {
     return fault->code == NAFS_OK;
+}
+
+static void nafs_khatar_caught(NafsFault *fault) {
+    nafs_text("khatar ");
+    if (fault->code == NAFS_INQISAM) {
+        nafs_text("inqisam");
+    } else if (fault->code == NAFS_KHASARA) {
+        nafs_text("khasara");
+    } else if (fault->code == NAFS_IFLAS) {
+        nafs_text("iflas");
+    } else if (fault->code == NAFS_APORIA) {
+        nafs_text("aporia");
+    }
+    nafs_text(" caught\n");
 }
 
 static void nafs_fault_emit(NafsFault *fault) {
@@ -282,66 +345,88 @@ static void nafs_fault_emit(NafsFault *fault) {
 static int nafs_run(NafsSink sink) {
     NafsFault fault;
     nafs_i64 nafs_result = 0;
-    int nafs_handled = 0;
+    int nafs_resume = 0;
+    int nafs_resume_stack[64];
+    int nafs_resume_depth = 0;
     fault.code = NAFS_OK;
     fault.message = 0;
     fault.line = 0;
     nafs_sink = sink;
     nafs_runtime.frame = NAFS_FRAME_EGO;
+    nafs_runtime.frame_depth = 0;
     nafs_runtime.budget = 0;
     nafs_runtime.spent = 0;
     nafs_runtime.budget_set = 0;
     (void)nafs_result;
-    (void)nafs_handled;
+    (void)nafs_resume;
+    (void)nafs_resume_stack;
+    (void)nafs_resume_depth;
     nafs_text("ritual hikma ousia=mudir\n");
-        nafs_frame_switch(&nafs_runtime, NAFS_FRAME_ID);
-        nafs_text("qal id\n");
-        nafs_text("qal ");
-        nafs_say_i64(nafs_sub(2, 5, &fault));
-        if (!nafs_check(&fault)) { goto nafs_done; }
-        nafs_text("\n");
-        nafs_text("qal ");
-        nafs_say_i64(nafs_div(7, 2, &fault));
-        if (!nafs_check(&fault)) { goto nafs_done; }
-        nafs_text("\n");
-        nafs_text("qal ");
-        nafs_say_i64(nafs_gt(7, 2, &fault));
-        if (!nafs_check(&fault)) { goto nafs_done; }
-        nafs_text("\n");
-        nafs_frame_switch(&nafs_runtime, NAFS_FRAME_EGO);
-        nafs_text("qal ego\n");
-        nafs_text("qal ");
-        nafs_say_i64(nafs_sub(2, 5, &fault));
-        if (!nafs_check(&fault)) { goto nafs_done; }
-        nafs_text("\n");
-        nafs_text("qal ");
-        nafs_say_i64(nafs_div(7, 2, &fault));
-        if (!nafs_check(&fault)) { goto nafs_done; }
-        nafs_text("\n");
-        nafs_text("qal ");
-        nafs_say_i64(nafs_gt(7, 2, &fault));
-        if (!nafs_check(&fault)) { goto nafs_done; }
-        nafs_text("\n");
-        nafs_frame_switch(&nafs_runtime, NAFS_FRAME_SUPEREGO);
-        nafs_text("qal superego\n");
-        nafs_text("qal ");
-        nafs_say_i64(nafs_div(8, 2, &fault));
-        if (!nafs_check(&fault)) { goto nafs_done; }
-        nafs_text("\n");
-        nafs_text("qal ");
-        nafs_say_i64(nafs_gt(8, 2, &fault));
-        if (!nafs_check(&fault)) { goto nafs_done; }
-        nafs_text("\n");
-        nafs_text("qal ");
-        nafs_say_i64(nafs_sub(3, 1, &fault));
-        if (!nafs_check(&fault)) { goto nafs_done; }
-        nafs_text("\n");
-        nafs_frame_switch(&nafs_runtime, NAFS_FRAME_EGO);
-        nafs_result = 0;
-        if (!nafs_check(&fault)) { goto nafs_done; }
-        nafs_text("arbah ");
-        nafs_say_i64(nafs_result);
-        nafs_text("\n");
+    nafs_u64 nafs_fd_1 = nafs_runtime.frame_depth;
+    nafs_frame_switch(&nafs_runtime, NAFS_FRAME_ID);
+    nafs_text("frame id\n");
+    nafs_text("qal id\n");
+    nafs_i64 nafs_say_1 = (nafs_i64)(nafs_sub(2, 5, &fault));
+    if (!nafs_check(&fault)) { nafs_resume = 3; goto nafs_fault; }
+    nafs_text("qal ");
+    nafs_say_i64(nafs_say_1);
+    nafs_text("\n");
+    nafs_i64 nafs_say_2 = (nafs_i64)(nafs_div(7, 2, &fault));
+    if (!nafs_check(&fault)) { nafs_resume = 4; goto nafs_fault; }
+    nafs_text("qal ");
+    nafs_say_i64(nafs_say_2);
+    nafs_text("\n");
+    nafs_i64 nafs_say_3 = (nafs_i64)(nafs_gt(7, 2, &fault));
+    if (!nafs_check(&fault)) { nafs_resume = 5; goto nafs_fault; }
+    nafs_text("qal ");
+    nafs_say_i64(nafs_say_3);
+    nafs_text("\n");
+    nafs_frame_switch(&nafs_runtime, NAFS_FRAME_EGO);
+    nafs_text("frame ego\n");
+    nafs_text("qal ego\n");
+    nafs_i64 nafs_say_4 = (nafs_i64)(nafs_sub(2, 5, &fault));
+    if (!nafs_check(&fault)) { nafs_resume = 8; goto nafs_fault; }
+    nafs_text("qal ");
+    nafs_say_i64(nafs_say_4);
+    nafs_text("\n");
+    nafs_i64 nafs_say_5 = (nafs_i64)(nafs_div(7, 2, &fault));
+    if (!nafs_check(&fault)) { nafs_resume = 9; goto nafs_fault; }
+    nafs_text("qal ");
+    nafs_say_i64(nafs_say_5);
+    nafs_text("\n");
+    nafs_i64 nafs_say_6 = (nafs_i64)(nafs_gt(7, 2, &fault));
+    if (!nafs_check(&fault)) { nafs_resume = 10; goto nafs_fault; }
+    nafs_text("qal ");
+    nafs_say_i64(nafs_say_6);
+    nafs_text("\n");
+    nafs_frame_switch(&nafs_runtime, NAFS_FRAME_SUPEREGO);
+    nafs_text("frame superego\n");
+    nafs_text("qal superego\n");
+    nafs_i64 nafs_say_7 = (nafs_i64)(nafs_div(8, 2, &fault));
+    if (!nafs_check(&fault)) { nafs_resume = 13; goto nafs_fault; }
+    nafs_text("qal ");
+    nafs_say_i64(nafs_say_7);
+    nafs_text("\n");
+    nafs_i64 nafs_say_8 = (nafs_i64)(nafs_gt(8, 2, &fault));
+    if (!nafs_check(&fault)) { nafs_resume = 14; goto nafs_fault; }
+    nafs_text("qal ");
+    nafs_say_i64(nafs_say_8);
+    nafs_text("\n");
+    nafs_i64 nafs_say_9 = (nafs_i64)(nafs_sub(3, 1, &fault));
+    if (!nafs_check(&fault)) { nafs_resume = 15; goto nafs_fault; }
+    nafs_text("qal ");
+    nafs_say_i64(nafs_say_9);
+    nafs_text("\n");
+    nafs_frame_switch(&nafs_runtime, NAFS_FRAME_EGO);
+    nafs_text("frame ego\n");
+    nafs_result = 0;
+    if (!nafs_check(&fault)) { nafs_resume = 17; goto nafs_fault; }
+    nafs_text("arbah ");
+    nafs_say_i64(nafs_result);
+    nafs_text("\n");
+    while (nafs_runtime.frame_depth > nafs_fd_1) { nafs_frame_pop(&nafs_runtime); }
+    goto nafs_done;
+nafs_fault:
     goto nafs_done;
 nafs_done:
     if (!nafs_check(&fault)) {
