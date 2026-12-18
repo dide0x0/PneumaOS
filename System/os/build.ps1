@@ -26,16 +26,16 @@ try {
     nasm -f elf32 boot.asm -o "$out\boot.o"
     if ($LASTEXITCODE -ne 0) { throw "nasm failed" }
 
-    gcc -ffreestanding -nostdlib -fno-pie -fno-stack-protector -mno-red-zone -Wall -c "$out\boot_c.c" -o "$out\boot_c.o"
+    gcc -m32 -ffreestanding -nostdlib -fno-pie -fno-stack-protector -fno-asynchronous-unwind-tables -Wall -Wno-unused-function -c "$out\boot_c.c" -o "$out\boot_c.o"
     if ($LASTEXITCODE -ne 0) { throw "gcc failed on boot_c.c" }
 
-    gcc -ffreestanding -nostdlib -fno-pie -fno-stack-protector -mno-red-zone -Wall -c vga.c -o "$out\vga.o"
+    gcc -m32 -ffreestanding -nostdlib -fno-pie -fno-stack-protector -fno-asynchronous-unwind-tables -Wall -Wno-unused-function -c vga.c -o "$out\vga.o"
     if ($LASTEXITCODE -ne 0) { throw "gcc failed on vga.c" }
 
-    gcc -ffreestanding -nostdlib -fno-pie -fno-stack-protector -mno-red-zone -Wall -c shim.c -o "$out\shim.o"
+    gcc -m32 -ffreestanding -nostdlib -fno-pie -fno-stack-protector -fno-asynchronous-unwind-tables -Wall -Wno-unused-function -c shim.c -o "$out\shim.o"
     if ($LASTEXITCODE -ne 0) { throw "gcc failed on shim.c" }
 
-    ld -T linker.ld -o "$out\pneumaos.elf" "$out\boot.o" "$out\boot_c.o" "$out\vga.o" "$out\shim.o"
+    ld -m elf_i386 -T linker.ld -o "$out\pneumaos.elf" "$out\boot.o" "$out\boot_c.o" "$out\vga.o" "$out\shim.o"
     if ($LASTEXITCODE -ne 0) { throw "ld failed" }
 
     Write-Host "Built: $out\pneumaos.elf" -ForegroundColor Green
