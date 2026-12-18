@@ -489,7 +489,7 @@ class CGenerator:
         lines.extend(self._handler_dispatch("fault"))
         lines.append("    if (nafs_check(fault)) {")
         for ledger in self.ledger_stack[-1]:
-            lines.append(f"        if (!nafs_ledger_seal(&{ledger}, fault)) {{ }}")
+            lines.append(f"        if (!nafs_ledger_seal(&{ledger}, fault)) {{ goto nafs_fn_done; }}")
         lines.append("    }")
         lines.append("    nafs_runtime = nafs_saved;")
         lines.append("    return nafs_ret;")

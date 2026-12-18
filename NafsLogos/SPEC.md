@@ -1,5 +1,7 @@
 
 
+## Rationale
+
 NafsLogos is a deterministic, freestanding systems language whose surface syntax fuses Arabizi roots, Freudian structural frames, Greek ontological modifiers, and double-entry ledger discipline. A source file is a single entry ritual named by `marhabam ana <name> kaiva halok [ousia: mudir]`. The compiler pipeline is lexical normalization, recursive-descent parsing, semantic analysis, hypergraph construction, bytecode compilation, and execution or freestanding code generation.
 
 
@@ -8,6 +10,8 @@ The language treats computation as a bounded psychic economy. The `id` frame per
 
 
 
+## Lexical Structure
+
 Words are normalized by lowercasing, converting `'` and `-` to `_`, collapsing repeated `_`, and applying Arabizi alias mapping. The canonical keywords are `marhabam`, `ana`, `kaiva`, `halok`, `nihaya`, `do`, `kan`, `sir`, `khazina`, `daftar`, `sharika`, `tijara`, `iza_kan`, `ilda_kan`, `ma_dama`, `thymos`, `telos`, `arbah`, `mashru`, `muqawala`, `raasmal`, `istithmar`, `tasfiya`, `iflas`, `khasara`, `inqisam`, `aporia`, `mudir`, `khatar`, `qal`, `nomos`, `theoria`, `dialogos`, `katharsis`, `syllogismos`, `kategoria`, `heteron`, `aletheia`, `logos`, `khaos`, `ethos`, `ousia`, `hyle`, `eidos`, `pathos`, `ananke`, `dynamis`, `energeia`, `hypokeimenon`, `morphe`, `kairos`, `chronos`, `entelecheia`, `sahih`, and `batil`. Aliases include `marhaban`, `kaan`, `siir`, `sharikah`, `tijarah`, `izakan`, `illakan`, `madama`, `thumos`, `nihayah`, `mashruu`, `muqawalah`, `rasmal`, `tasfiyah`, `iflaas`, `khasarah`, `inqisaam`, `khatr`, `qul`, `kayros`, `khronos`, `alethia`, `anagke`, `arbaah`, `mudeer`, `nomoi`, `theoriai`, `dialogoi`, `katharseis`, `syllogismoi`, `kategoriai`, `hetera`, `aporos`, `dynameis`, `energeiai`, `hypokeimenos`, `upokeimenon`, `morphai`, and `entelecheiai`.
 
 Greek nouns that name a value shape are written in Latin letters and act as type aliases: `arithmos` is `int`, `gramma` is `str`, `logismos` is `bool`, and `kenon` is `void`. The plurals `arithmoi` and `grammata` resolve to the same types.
@@ -15,6 +19,8 @@ Greek nouns that name a value shape are written in Latin letters and act as type
 Each token records `line`, `col`, `index`, block `depth`, `bracket_depth`, and a `frame_hint`. The initial frame is `ego`; `sir id`, `sir ego`, and `sir superego` update the hint, and `nihaya` restores the enclosing frame hint. Brackets must match. Comments begin with `--` and run to end of line. Strings are single- or double-quoted and support `\n`, `\t`, `\r`, `\"`, `\'`, and `\\`. Integers are decimal or prefixed with `0x`/`0b`; underscores are ignored inside numeric text.
 
 
+
+## Grammar
 
 ```ebnf
 program        = separators, entry, separators, EOF ;
@@ -132,6 +138,8 @@ Only `pathos` accepts `~=`. Assigning to `energeia` or `morphe` raises `E_SEMA_M
 
 
 
+## Operator Matrix
+
 | Operator | id frame | ego frame | superego frame |
 | --- | --- | --- | --- |
 | `+` | unsigned 64-bit wrap | signed addition | signed addition |
@@ -148,6 +156,8 @@ Only `pathos` accepts `~=`. Assigning to `energeia` or `morphe` raises `E_SEMA_M
 
 
 
+## Ledger Invariants
+
 A `daftar` opens with `debit = 0`, `credit = 0`, and `live = 0`. For every `istithmar` into `.debit`, the amount is non-negative, the active company budget is checked first, and on success the amount is added to both `debit` and `live`. For every `istithmar` into `.credit`, the amount is added to `credit` and is subtracted from `live`, clamped at zero. `tasfiya(d)` sets `credit = debit` and `live = 0`. At every company seal and at program exit, each reachable daftar must satisfy:
 
 ```text
@@ -158,6 +168,8 @@ live == 0
 A seal that observes unequal debit and credit, or a non-zero live allocation, raises `iflas`. Static analysis folds literal debit and credit amounts; loops multiply literal amounts by their `kairos` limit when that limit is literal; non-literal amounts mark the ledger dynamic. Dynamic ledgers defer the balance proof to the runtime. `raasmal` sets the current frame budget. A debit whose accumulated spend would exceed the active budget raises `iflas` before mutating the ledger. `thymos` loops raise `iflas` when the strict limit is exhausted while the condition remains true; `ma_dama` loops settle silently at their limit.
 
 
+
+## Fault Taxonomy
 
 | Fault | Code family | Meaning | Recovery |
 | --- | --- | --- | --- |
@@ -177,6 +189,17 @@ The VM executes a stack bytecode with `ritual`, `stmt`, `frame_push`, `frame_pop
 The semantic hypergraph contains ritual, sharika, daftar, state, operation, contract, mashru, call, param, fault, telos, aletheia, budget, nomos, theoria, dialogos, katharsis, and syllogismos nodes. A `nomos` node carries an obligation edge to an `aporia` fault node, and a `katharsis` node carries an obligation edge to its ledger. Edges are classified as `exec`, `contains`, `declare`, `dependency`, `call`, `signature`, `obligation`, or `declared`. Edge and node ordering is lexical. Dependency, call, signature, and obligation edges propagate ledger-balance, contract, invariant, and fault obligations to their sources to a fixed point. Cycle detection uses deterministic DFS and canonical rotation. Reachability starts at `ritual` and follows `exec`, `call`, `dependency`, and `signature` edges; budget nodes are excluded from unreachable reports. A static ledger whose `balanced` property is false and whose amounts are literal is reported as a leak.
 
 
+
+## Examples
+
+
+
+
+
+
+
+
+### Example: hello_ritual.nafs
 
 ```nafs
 marhabam ana nura kaiva halok [ousia: mudir]
@@ -211,6 +234,8 @@ nihaya clean
 ```
 
 
+
+### Example: frame_duality.nafs
 
 ```nafs
 marhabam ana hikma kaiva halok [ousia: mudir]
@@ -259,6 +284,8 @@ nihaya clean
 ```
 
 
+
+### Example: greek_ontology.nafs
 
 ```nafs
 marhabam ana sophia kaiva halok [ousia: mudir]
@@ -328,6 +355,8 @@ nihaya clean
 
 
 
+### Example: muqawala_mashru.nafs
+
 ```nafs
 marhabam ana qadi kaiva halok [ousia: mudir]
 muqawala adl(ethos n: pathos int, ethos floor: ananke int) telos arbah int do
@@ -384,6 +413,8 @@ nihaya clean
 
 
 
+### Example: iflas_khatar.nafs
+
 ```nafs
 marhabam ana haris kaiva halok [ousia: mudir]
 sharika "khazna" do
@@ -428,6 +459,8 @@ nihaya clean
 ```
 
 
+
+### Example: sharika_ledger.nafs
 
 ```nafs
 marhabam ana daftari kaiva halok [ousia: mudir]
@@ -488,6 +521,8 @@ nihaya clean
 ```
 
 
+
+### Example: prosopon_law.nafs
 
 ```nafs
 marhabam ana kriti kaiva halok [ousia: mudir]
