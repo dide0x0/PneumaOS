@@ -184,3 +184,9 @@ Expected: 80 tests pass, `spec ok` with `examples 7`, then 21 tests pass.
 ## Status
 
 Language and kernel run on the bytecode VM and in the simulator. The generated C backend matches the VM trace and exit status for every example, and the compiler tests validate both the C and NASM output. The freestanding image was not built or booted here because this machine has no `nasm` or QEMU on `PATH`.
+
+---
+
+## License
+
+MIT — see [LICENSE](LICENSE).
